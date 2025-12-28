@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Burning Candle</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #1a1a2e 0%, #0f0f1e 100%);
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 14px;
+            line-height: 1.6;
+            max-width: 250px;
+        }
+        #controls h3 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            color: #ffaa00;
+        }
+        #controls p {
+            margin: 5px 0;
+        }
+        #controls strong {
+            color: #ffd700;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <h3>🕯️ Controls <p>ID: {{INSTANCE_ID}}</p></h3>
+        <p><strong>Mouse/Trackpad:</strong> Click and drag to rotate view</p>
+        <p><strong>Scroll:</strong> Zoom in/out</p>
+        <p><strong>Touch:</strong> Swipe to rotate, pinch to zoom</p>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, candle, flame, wick, particles = [];
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let cameraAngle = { theta: 0, phi: Math.PI / 4 };
+        let cameraDistance = 5;
+        let touchStartDistance = 0;
+        
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            updateCameraPosition();
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+            
+            // Ambient light
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.3);
+            scene.add(ambientLight);
+            
+            // Point light for flame
+            const flameLight = new THREE.PointLight(0xff6b1a, 2, 10);
+            flameLight.position.set(0, 2.5, 0);
+            flameLight.castShadow = true;
+            scene.add(flameLight);
+            
+            // Candle body
+            const candleGeometry = new THREE.CylinderGeometry(0.4, 0.45, 2, 32);
+            const candleMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xfff8dc,
+                roughness: 0.8
+            });
+            candle = new THREE.Mesh(candleGeometry, candleMaterial);
+            candle.position.y = 1;
+            candle.castShadow = true;
+            candle.receiveShadow = true;
+            scene.add(candle);
+            
+            // Wick
+            const wickGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8);
+            const wickMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
+            wick = new THREE.Mesh(wickGeometry, wickMaterial);
+            wick.position.y = 2.15;
+            scene.add(wick);
+            
+            // Flame
+            const flameGeometry = new THREE.SphereGeometry(0.15, 16, 16);
+            flameGeometry.scale(1, 1.5, 1);
+            const flameMaterial = new THREE.MeshBasicMaterial({ 
+                color: 0xffaa00,
+                transparent: true,
+                opacity: 0.9
+            });
+            flame = new THREE.Mesh(flameGeometry, flameMaterial);
+            flame.position.y = 2.4;
+            scene.add(flame);
+            
+            // Inner flame glow
+            const glowGeometry = new THREE.SphereGeometry(0.25, 16, 16);
+            glowGeometry.scale(1, 1.5, 1);
+            const glowMaterial = new THREE.MeshBasicMaterial({ 
+                color: 0xff6b1a,
+                transparent: true,
+                opacity: 0.4
+            });
+            const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+            glow.position.y = 2.4;
+            scene.add(glow);
+            
+            // Create smoke particles
+            for (let i = 0; i < 30; i++) {
+                const particleGeometry = new THREE.SphereGeometry(0.05, 8, 8);
+                const particleMaterial = new THREE.MeshBasicMaterial({ 
+                    color: 0x888888,
+                    transparent: true,
+                    opacity: 0
+                });
+                const particle = new THREE.Mesh(particleGeometry, particleMaterial);
+                particle.position.set(
+                    Math.random() * 0.1 - 0.05,
+                    2.5 + Math.random() * 3,
+                    Math.random() * 0.1 - 0.05
+                );
+                particle.userData.velocity = {
+                    x: (Math.random() - 0.5) * 0.01,
+                    y: 0.02 + Math.random() * 0.01,
+                    z: (Math.random() - 0.5) * 0.01
+                };
+                particle.userData.life = Math.random();
+                particles.push(particle);
+                scene.add(particle);
+            }
+            
+            // Table
+            const tableGeometry = new THREE.BoxGeometry(8, 0.2, 8);
+            const tableMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x8b4513,
+                roughness: 0.9
+            });
+            const table = new THREE.Mesh(tableGeometry, tableMaterial);
+            table.position.y = -0.1;
+            table.receiveShadow = true;
+            scene.add(table);
+            
+            setupEventListeners();
+        }
+        
+        function updateCameraPosition() {
+            camera.position.x = cameraDistance * Math.sin(cameraAngle.phi) * Math.cos(cameraAngle.theta);
+            camera.position.y = cameraDistance * Math.cos(cameraAngle.phi) + 1;
+            camera.position.z = cameraDistance * Math.sin(cameraAngle.phi) * Math.sin(cameraAngle.theta);
+            camera.lookAt(0, 1.5, 0);
+        }
+        
+        function setupEventListeners() {
+            // Mouse events
+            renderer.domElement.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+            
+            renderer.domElement.addEventListener('mousemove', (e) => {
+                if (isDragging) {
+                    const deltaX = e.clientX - previousMousePosition.x;
+                    const deltaY = e.clientY - previousMousePosition.y;
+                    
+                    cameraAngle.theta += deltaX * 0.01;
+                    cameraAngle.phi = Math.max(0.1, Math.min(Math.PI - 0.1, cameraAngle.phi + deltaY * 0.01));
+                    
+                    updateCameraPosition();
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                }
+            });
+            
+            renderer.domElement.addEventListener('mouseup', () => {
+                isDragging = false;
+            });
+            
+            // Mouse wheel for zoom
+            renderer.domElement.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                cameraDistance = Math.max(2, Math.min(10, cameraDistance + e.deltaY * 0.01));
+                updateCameraPosition();
+            });
+            
+            // Touch events
+            renderer.domElement.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    isDragging = true;
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                } else if (e.touches.length === 2) {
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    touchStartDistance = Math.sqrt(dx * dx + dy * dy);
+                }
+            });
+            
+            renderer.domElement.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1 && isDragging) {
+                    const deltaX = e.touches[0].clientX - previousMousePosition.x;
+                    const deltaY = e.touches[0].clientY - previousMousePosition.y;
+                    
+                    cameraAngle.theta += deltaX * 0.01;
+                    cameraAngle.phi = Math.max(0.1, Math.min(Math.PI - 0.1, cameraAngle.phi + deltaY * 0.01));
+                    
+                    updateCameraPosition();
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                } else if (e.touches.length === 2) {
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    const delta = touchStartDistance - distance;
+                    
+                    cameraDistance = Math.max(2, Math.min(10, cameraDistance + delta * 0.01));
+                    updateCameraPosition();
+                    touchStartDistance = distance;
+                }
+            });
+            
+            renderer.domElement.addEventListener('touchend', () => {
+                isDragging = false;
+            });
+            
+            window.addEventListener('resize', onWindowResize);
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            const time = Date.now() * 0.001;
+            
+            // Flicker flame
+            flame.position.y = 2.4 + Math.sin(time * 8) * 0.03 + Math.sin(time * 15) * 0.02;
+            flame.scale.set(
+                1 + Math.sin(time * 10) * 0.1,
+                1.5 + Math.sin(time * 12) * 0.15,
+                1 + Math.sin(time * 11) * 0.1
+            );
+            
+            // Animate smoke particles
+            particles.forEach(particle => {
+                particle.position.x += particle.userData.velocity.x;
+                particle.position.y += particle.userData.velocity.y;
+                particle.position.z += particle.userData.velocity.z;
+                
+                particle.userData.life += 0.01;
+                
+                if (particle.userData.life < 0.3) {
+                    particle.material.opacity = particle.userData.life / 0.3 * 0.5;
+                } else if (particle.userData.life > 0.7) {
+                    particle.material.opacity = (1 - particle.userData.life) / 0.3 * 0.5;
+                } else {
+                    particle.material.opacity = 0.5;
+                }
+                
+                if (particle.userData.life > 1) {
+                    particle.position.set(
+                        Math.random() * 0.1 - 0.05,
+                        2.5,
+                        Math.random() * 0.1 - 0.05
+                    );
+                    particle.userData.life = 0;
+                    particle.userData.velocity.x = (Math.random() - 0.5) * 0.01;
+                    particle.userData.velocity.z = (Math.random() - 0.5) * 0.01;
+                }
+                
+                particle.userData.velocity.x *= 0.99;
+                particle.userData.velocity.z *= 0.99;
+            });
+            
+            renderer.render(scene, camera);
+        }
+        
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        init();
+        animate();
+    </script>
+</body>
+</html>
